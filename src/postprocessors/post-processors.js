@@ -372,7 +372,7 @@ function* controllerBlocks(lines,post,rotary,language,ddcsIndex,ddcsArcs=false,f
  const noOffset=ncTranslator(language,ncProgramMessages)('noOffset');
  const mach4=post.id==='mach4',linux=post.id==='linuxcnc',label=post.name.toUpperCase();
  const sync=post.ddcs?'G4 P1':'G4 P0';
- let inverse=false,exact=false,seenHeader=false,needFeed=false;
+ let inverse=false,exact=false,seenHeader=false,needFeed=false,held=false;
  const invalid=()=>{throw Error(post.name+': percurso contém um comando ou valor inválido. Recalcule a operação antes de exportar.');};
  const indexed=rotary&&post.ddcsIndexed;
  const letter=frame?.letter??'A';
@@ -383,6 +383,12 @@ function* controllerBlocks(lines,post,rotary,language,ddcsIndex,ddcsArcs=false,f
     !Number.isInteger(ddcsIndex.stopMs)||ddcsIndex.stopMs<0||ddcsIndex.stopMs>60000||
     !Number.isInteger(ddcsIndex.settleMs)||ddcsIndex.settleMs<1||ddcsIndex.settleMs>60000))invalid();
  for(let line of lines){
+  // FluidNC follows G61 exact paths: it slows at a junction but never rounds
+  // it. Keep the barrier only where a G93 pass ends, not inside the pass.
+  if(held){
+   held=false;
+   if(!inverse||!/^G1 /.test(line))yield sync;
+  }
   if(line.startsWith('(')){
    if(!post.supportsToolChanges&&line.startsWith('(M6 -'))continue;
    if(/^\(OFICINA CAM - /.test(line)&&!seenHeader){
@@ -500,10 +506,13 @@ function* controllerBlocks(lines,post,rotary,language,ddcsIndex,ddcsArcs=false,f
   }
   if(linux&&line==='M30')line='M2';
   yield postOutputLine(line,post,rotary&&letter,ddcsArcs);
-  // Neither DDCS nor FluidNC guarantees Mach-style G61. Drain the planner
-  // at protected arrivals, including rotary segments timed from rest.
-  // Dwell is non-interpolated. Every G93 move still carries its own F.
-  if(!mach4&&!linux&&(exact||/^G0 /.test(line))&&/^(?:G[0123] |[XYZAB])/.test(line))yield sync;
+  // DDCS does not guarantee Mach-style G61, and FluidNC does not stop in it.
+  // Drain the planner at protected arrivals. DDCS also stops after every
+  // G93 segment. Dwell is non-interpolated. Every G93 move carries its own F.
+  if(!mach4&&!linux&&(exact||/^G0 /.test(line))&&/^(?:G[0123] |[XYZAB])/.test(line)){
+   if(inverse&&post.id==='fluidnc')held=true;
+   else yield sync;
+  }
  }
  if(inverse||indexed&&(indexState!=='idle'||position!==ddcsIndex.angles.length))invalid();
 }

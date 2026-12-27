@@ -217,6 +217,21 @@ for(const postProcessor of simultaneous){
  }
  assert.equal(count,cuts.length);
  assert.equal(inverse,false);
+ if(postProcessor==='fluidnc'){
+  // One barrier before each G93 pass and one after its last move. Its moves
+  // follow each other, so the rotary axis does not stop at every segment.
+  let passes=0,joined=0;
+  for(const [i,l] of nc.entries()){
+   if(l==='G93'){passes++;assert.equal(nc[i-1],'G4 P0');assert.match(nc[i+1],/^G1 X.* A/);}
+   if(/^G1 X.* A/.test(l)){
+    if(/^G1 X.* A/.test(nc[i+1]))joined++;
+    else assert.deepEqual(nc.slice(i+1,i+3),['G4 P0','G94']);
+   }
+  }
+  assert(passes>0);
+  assert.equal(joined,cuts.length-passes);
+  assert(joined>0);
+ }
  const mixed=buildTrace({...state,operations:[op,{...op,id:2,toolNumber:8}]});
  if(postProcessor==='mach4')assert(commands(mixed).some(l=>/\bM0?6\b/.test(l)));
  else{
@@ -228,7 +243,11 @@ for(const postProcessor of simultaneous){
   checkDialect(combined,postProcessor,2);
   assert.equal(combined.filter(l=>l==='M0').length,1);
   assert.equal(combined.filter(l=>/^G1 X.* A/.test(l)).length,2*cuts.length);
-  if(postProcessor!=='linuxcnc')for(const [i,l] of combined.entries())if(/^G1 X.* A/.test(l))assert.match(combined[i+1],/^G4 P[01]$/);
+  if(postProcessor!=='linuxcnc')for(const [i,l] of combined.entries())if(/^G1 X.* A/.test(l)){
+   // FluidNC drains its planner at the end of a G93 pass, DDCS after every move.
+   if(postProcessor==='fluidnc'&&/^G1 X.* A/.test(combined[i+1]))continue;
+   assert.match(combined[i+1],/^G4 P[01]$/);
+  }
  }
 }
 for(const postProcessor of [...indexedOnly,'grbl','estlcam']){
